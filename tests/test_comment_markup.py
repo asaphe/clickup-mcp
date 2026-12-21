@@ -234,6 +234,20 @@ def test_inline_markup_preserves_surrounding_text(
     ]
 
 
+def test_mention_split_by_bold_is_still_a_mention() -> None:
+    with pytest.raises(MentionResolutionError):
+        check_mentions_allowed("**a @[Case**y Test]", [])
+
+
+def test_mentions_next_to_links_with_asterisks_scan_in_linear_time() -> None:
+    import time
+
+    start = time.perf_counter()
+    with pytest.raises(MentionResolutionError, match="inside bold text"):
+        check_mentions_allowed("@[x](http://a****)" * 2777, ["x"])
+    assert time.perf_counter() - start < 2
+
+
 def test_mention_in_a_non_link_target_is_still_a_mention() -> None:
     text = "[adr-draft](@[Casey Test])"
     with pytest.raises(MentionResolutionError, match="is not in mentions"):

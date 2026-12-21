@@ -11,11 +11,11 @@ _LABEL = rf"(?:{_CODE}|@\[{_REF}\]|[^\[\]`\n])++"
 _TARGET = r"(?i:https?://|mailto:)(?:[^()\s\\]|\([^()\s\\]*\))++"
 _LINK = rf"\[{_LABEL}\]\({_TARGET}\)"
 
-# Consume code and links atomically so their asterisks cannot close outer bold.
+# Consume code, mentions and links atomically so their asterisks cannot close outer bold.
 _TOKEN_RE = re.compile(
     r"(?P<fence>```.*?(?:```|\Z))"
     rf"|(?P<code>{_CODE})"
-    rf"|\*\*(?P<bold>(?>{_CODE}|{_LINK}|[^\n`])+?)\*\*"
+    rf"|\*\*(?P<bold>(?>{_CODE}|@\[{_REF}\]|{_LINK}|[^\n`])+?)\*\*"
     rf"|@\[(?P<mention>{_REF})\]"
     rf"|\[(?P<label>{_LABEL})\]\((?P<url>{_TARGET})\)",
     re.DOTALL,
