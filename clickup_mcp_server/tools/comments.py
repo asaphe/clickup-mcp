@@ -25,14 +25,16 @@ def register_comment_tools(server: MCPServer) -> None:
     ) -> str:
         """Add a comment to a task.
 
-        Supports two markup forms, rendered as ClickUp rich text:
-        **bold** (opened and closed on one line), and @[Full Name] or @[email]
-        for a real mention that notifies the user. Every @[...] must also be
-        listed in mentions, must match exactly one workspace member's username
-        or email, and may not sit inside bold, and every name in mentions must
-        appear as an @[...], or the call fails without posting. Backtick code
-        spans and fences stay literal, and so does **bold** containing code.
-        Text with no markup is posted as plain text.
+        Supports single-line **bold**, `inline code` and [label](url) links
+        to http, https or mailto targets. Bold can contain code and links.
+        Link labels can be bold or code. Triple-backtick fences stay literal.
+        Text without markup is posted as plain text.
+
+        @[Full Name] or @[email] notifies one workspace member. Mentions in
+        code or fences are literal. Other mentions must be outside bold and
+        link labels, match exactly one username or email, and be listed in
+        mentions. Every listed name must appear as a mention outside code.
+        If any check fails, nothing is posted.
 
         Args:
             task_id: Task ID (custom like DEV-1234 or UUID).

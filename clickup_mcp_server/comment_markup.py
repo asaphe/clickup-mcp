@@ -5,12 +5,19 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from clickup_mcp_server.models import UserInfo
 
+_CODE = r"`[^`\n]+`"
+_REF = r"[^\[\]\n]*"
+_LABEL = rf"(?:{_CODE}|@\[{_REF}\]|[^\[\]`\n])++"
+_TARGET = r"(?i:https?://|mailto:)(?:[^()\s\\]|\([^()\s\\]*\))++"
+_LINK = rf"\[{_LABEL}\]\({_TARGET}\)"
+
+# Consume code, mentions and links atomically so their asterisks cannot close outer bold.
 _TOKEN_RE = re.compile(
     r"(?P<fence>```.*?(?:```|\Z))"
-    r"|(?P<code>`[^`\n]*`)"
-    r"|\*\*(?P<bold>[^\n`]+?)\*\*"
-    r"|(?P<literal>\*\*[^\n]*?\*\*)"
-    r"|@\[(?P<mention>[^\[\]\n]*)\]",
+    rf"|(?P<code>{_CODE})"
+    rf"|\*\*(?P<bold>(?>{_CODE}|@\[{_REF}\]|{_LINK}|[^\n`])+?)\*\*"
+    rf"|@\[(?P<mention>{_REF})\]"
+    rf"|\[(?P<label>{_LABEL})\]\((?P<url>{_TARGET})\)",
     re.DOTALL,
 )
 
@@ -20,14 +27,9 @@ class MentionResolutionError(ToolError):
 
 
 def _markup_tokens(text: str) -> Iterator[re.Match[str]]:
-    for m in _TOKEN_RE.finditer(text):
-        literal = m.group("literal")
-        if (
-            m.group("bold") is not None
-            or m.group("mention") is not None
-            or (literal is not None and has_mentions(literal[2:-2]))
-        ):
-            yield m
+    for match in _TOKEN_RE.finditer(text):
+        if match.group("fence") is None:
+            yield match
 
 
 def has_markup(text: str) -> bool:
@@ -35,13 +37,27 @@ def has_markup(text: str) -> bool:
 
 
 def has_mentions(text: str) -> bool:
-    return any(m.group("mention") is not None for m in _markup_tokens(text))
+    if "@[" not in text:
+        return False
+    for match in _markup_tokens(text):
+        if match.group("mention") is not None:
+            return True
+        inner = match.group("bold") or match.group("label")
+        if inner and has_mentions(inner):
+            return True
+    return False
 
 
 def check_mentions_allowed(text: str, allowed_mentions: list[str]) -> None:
     """Raise unless every @[...] in text is listed in allowed_mentions."""
     allowed = {a.strip().casefold() for a in allowed_mentions}
     for match in _markup_tokens(text):
+        inner = match.group("bold") or match.group("label")
+        if inner and has_mentions(inner):
+            context = "bold text" if match.group("bold") else "link label"
+            raise MentionResolutionError(
+                f"Mention inside {context} is not supported: {match[0]}"
+            )
         ref = match.group("mention")
         if ref is not None and ref.strip().casefold() not in allowed:
             raise MentionResolutionError(
@@ -92,36 +108,43 @@ def resolve_mention(ref: str, members: list[UserInfo]) -> UserInfo:
 def build_comment_blocks(
     text: str, members: list[UserInfo], allowed_mentions: list[str]
 ) -> list[dict[str, object]]:
-    """Convert **bold** and @[name-or-email] markup into ClickUp rich comment blocks.
-
-    Bold must open and close on one line, and a **...** span containing code
-    stays literal. Text inside backtick code spans and fences is left literal. A mention renders only when its text is listed in
-    allowed_mentions, so relayed text cannot notify anyone the caller did not
-    also list.
+    """Convert bold, inline code, links and mentions into ClickUp comment blocks.
 
     Raises:
         MentionResolutionError: A mention is not in allowed_mentions, is empty,
-            matches no member or several members, or sits inside bold text.
+            matches no member or several members, or sits inside bold or a link.
     """
     check_mentions_allowed(text, allowed_mentions)
+    return _render(text, members, {})
+
+
+def _render(
+    text: str, members: list[UserInfo], attributes: dict[str, object]
+) -> list[dict[str, object]]:
     blocks: list[dict[str, object]] = []
+
+    def append_text(value: str) -> None:
+        block: dict[str, object] = {"text": value}
+        if attributes:
+            block["attributes"] = attributes
+        blocks.append(block)
+
     cursor = 0
     for match in _markup_tokens(text):
         if match.start() > cursor:
-            blocks.append({"text": text[cursor : match.start()]})
-        bold = match.group("bold")
-        literal = match.group("literal")
-        if literal is not None or (bold is not None and "@[" in bold):
-            span = literal if literal is not None else f"**{bold}**"
-            raise MentionResolutionError(
-                f"Mention inside bold text is not supported: {span}"
+            append_text(text[cursor : match.start()])
+        if code := match.group("code"):
+            blocks.append(
+                {"text": code[1:-1], "attributes": {**attributes, "code": True}}
             )
-        if bold is not None:
-            blocks.append({"text": bold, "attributes": {"bold": True}})
+        elif bold := match.group("bold"):
+            blocks.extend(_render(bold, members, {**attributes, "bold": True}))
+        elif label := match.group("label"):
+            blocks.extend(_render(label, members, {**attributes, "link": match["url"]}))
         else:
             user = resolve_mention(match.group("mention"), members)
             blocks.append({"type": "tag", "user": {"id": user.id}})
         cursor = match.end()
     if cursor < len(text):
-        blocks.append({"text": text[cursor:]})
+        append_text(text[cursor:])
     return blocks
