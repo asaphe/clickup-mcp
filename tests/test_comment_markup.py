@@ -4,6 +4,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from clickup_mcp_server.comment_markup import (
     MentionResolutionError,
     build_comment_blocks,
+    check_mentions_allowed,
     check_mentions_used,
     has_markup,
     has_mentions,
@@ -231,6 +232,13 @@ def test_inline_markup_preserves_surrounding_text(
         {"text": "x", "attributes": attributes},
         {"text": "!\r\n"},
     ]
+
+
+def test_mention_in_a_non_link_target_is_still_a_mention() -> None:
+    text = "[adr-draft](@[Casey Test])"
+    with pytest.raises(MentionResolutionError, match="is not in mentions"):
+        check_mentions_allowed(text, [])
+    check_mentions_used(text, ["Casey Test"])
 
 
 @pytest.mark.parametrize("suffix", ["(x)", "(https://example.org)"])

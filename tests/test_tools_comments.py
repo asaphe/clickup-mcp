@@ -147,13 +147,14 @@ class TestAddCommentMarkup:
         "text",
         [
             "```\n@[x] **b** `c`\n```",
-            "[**x**](ftp://example.org)",
+            "[x](ftp://example.org)",
             "[x](javascript:alert(1))",
             "[x](https://example.org/a(b(c)))",
             "[x](https://example.org/a(b)",
             "`unclosed",
             "**unclosed",
-            "[**x**](https://example.org",
+            "[x](https://example.org",
+            r"[x](https://example.org/a\)b)",
         ],
     )
     async def test_literal_markup_uses_plain_text(self, text: str) -> None:

@@ -289,11 +289,24 @@ def map_doc_page(raw: dict[str, object]) -> DocPage:
     )
 
 
+def _comment_part_text(part: dict[str, object]) -> str:
+    """Text of one comment block, with the code and link markup a reader would otherwise lose."""
+    text = str(part.get("text") or "")
+    attributes = part.get("attributes")
+    if not isinstance(attributes, dict) or not text.strip():
+        return text
+    link = attributes.get("link")
+    linked = isinstance(link, str) and link not in ("", text)
+    if attributes.get("code"):
+        text = f"`{text}`"
+    return f"[{text}]({link})" if linked else text
+
+
 def map_comment(raw: dict[str, object]) -> TaskComment:
     parts = raw.get("comment", [])
     text = ""
     if isinstance(parts, list):
-        text = "".join(p.get("text") or "" for p in parts if isinstance(p, dict))
+        text = "".join(_comment_part_text(p) for p in parts if isinstance(p, dict))
     user_data = raw.get("user")
     username = (
         user_data.get("username", "unknown")  # type: ignore[union-attr]

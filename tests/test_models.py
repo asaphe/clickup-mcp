@@ -100,6 +100,22 @@ class TestMapComment:
         result = map_comment(raw)
         assert result.comment_text == ""
 
+    def test_code_and_links_survive_reading_back(self) -> None:
+        url = "https://example.org/runbook"
+        parts = [
+            {"text": "see ", "attributes": {}},
+            {"text": "runbook", "attributes": {"link": url}},
+            {"text": " or "},
+            {"text": url, "attributes": {"link": url}},
+            {"text": ", then "},
+            {"text": "make", "attributes": {"code": True, "link": url}},
+        ]
+        result = map_comment({"id": "c4", "comment": parts})
+        assert (
+            result.comment_text
+            == f"see [runbook]({url}) or {url}, then [`make`]({url})"
+        )
+
     def test_block_with_null_text(self) -> None:
         raw = {
             "id": "c3",

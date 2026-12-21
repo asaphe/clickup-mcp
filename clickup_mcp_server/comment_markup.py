@@ -8,9 +8,8 @@ from clickup_mcp_server.models import UserInfo
 _CODE = r"`[^`\n]+`"
 _REF = r"[^\[\]\n]*"
 _LABEL = rf"(?:{_CODE}|@\[{_REF}\]|[^\[\]`\n])++"
-_TARGET = r"(?:[^()\s]|\([^()\s]*\))*+"
-_LINK = rf"\[{_LABEL}\]\((?:{_TARGET}\))?"
-_SCHEME = re.compile(r"(?:https?://|mailto:).+", re.ASCII | re.IGNORECASE)
+_TARGET = r"(?i:https?://|mailto:)(?:[^()\s\\]|\([^()\s\\]*\))++"
+_LINK = rf"\[{_LABEL}\]\({_TARGET}\)"
 
 # Consume code and links atomically so their asterisks cannot close outer bold.
 _TOKEN_RE = re.compile(
@@ -18,7 +17,7 @@ _TOKEN_RE = re.compile(
     rf"|(?P<code>{_CODE})"
     rf"|\*\*(?P<bold>(?>{_CODE}|{_LINK}|[^\n`])+?)\*\*"
     rf"|@\[(?P<mention>{_REF})\]"
-    rf"|\[(?P<label>{_LABEL})\]\((?:(?P<url>{_TARGET})\))?",
+    rf"|\[(?P<label>{_LABEL})\]\((?P<url>{_TARGET})\)",
     re.DOTALL,
 )
 
@@ -29,11 +28,8 @@ class MentionResolutionError(ToolError):
 
 def _markup_tokens(text: str) -> Iterator[re.Match[str]]:
     for match in _TOKEN_RE.finditer(text):
-        if match.group("fence") is not None:
-            continue
-        if match.group("label") and not _SCHEME.fullmatch(match.group("url") or ""):
-            continue
-        yield match
+        if match.group("fence") is None:
+            yield match
 
 
 def has_markup(text: str) -> bool:
