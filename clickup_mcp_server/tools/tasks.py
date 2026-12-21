@@ -32,7 +32,10 @@ from clickup_mcp_server.team_labels import (
     task_team_ids,
     team_option_unverified,
 )
-from clickup_mcp_server.tools.sprint import get_current_sprint_cached
+from clickup_mcp_server.tools.sprint import (
+    fetch_all_list_tasks,
+    get_current_sprint_cached,
+)
 from clickup_mcp_server.tools.workspace import get_current_user_cached
 
 _PARAM_FOR_BODY_KEY: dict[str, str] = {
@@ -482,9 +485,9 @@ def register_task_tools(server: MCPServer) -> None:
             params=params,
         )
         data = parse_response(response)
-        tasks_raw = data.get("tasks", [])
+        tasks_raw = data.get("tasks")
         if not isinstance(tasks_raw, list):
-            tasks_raw = []
+            raise ToolError(f"ClickUp returned no 'tasks' list for page {page}")
 
         tasks = [map_task_summary(t) for t in tasks_raw if isinstance(t, dict)]
 
@@ -574,27 +577,15 @@ def register_task_tools(server: MCPServer) -> None:
                 search_tasks' own default; pass false to match it.
         """
         validate_list_id(list_id)
-        base_params: dict[str, str] = {}
-        if subtasks:
-            base_params["subtasks"] = "true"
-        if include_closed:
-            base_params["include_closed"] = "true"
-        if status:
-            base_params["statuses[]"] = status
-
-        tasks: list[TaskSummary] = []
-        page = 0
-        while True:
-            params = {**base_params, "page": str(page)}
-            response = await clickup_client.get(f"/list/{list_id}/task", params=params)
-            data = parse_response(response)
-            tasks_raw = data.get("tasks", [])
-            if not isinstance(tasks_raw, list):
-                break
-            tasks.extend(map_task_summary(t) for t in tasks_raw if isinstance(t, dict))
-            if data.get("last_page", True):
-                break
-            page += 1
+        tasks: list[TaskSummary] = [
+            map_task_summary(t)
+            for t in await fetch_all_list_tasks(
+                list_id,
+                include_closed=include_closed,
+                subtasks=subtasks,
+                status=status,
+            )
+        ]
         result = {
             "list_id": list_id,
             "total": len(tasks),

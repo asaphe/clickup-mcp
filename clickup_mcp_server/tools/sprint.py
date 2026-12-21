@@ -18,7 +18,8 @@ from clickup_mcp_server.models import (
 from clickup_mcp_server.tools.workspace import get_current_user_cached
 
 _SPRINT_NUMBER_RE = re.compile(r"Sprint\s+(\d+)", re.IGNORECASE)
-_MAX_TAG_SEARCH_PAGES = 10
+# ClickUp serves 100 tasks per page, so this bounds a list or tag search at ~20k tasks.
+_MAX_PAGES = 200
 SPRINT_TAG_SUFFIXES = ("committed", "suggest", "spillover")
 
 _sprint_task: asyncio.Task[SprintInfo] | None = None
@@ -29,10 +30,53 @@ def extract_sprint_number(sprint_name: str) -> str | None:
     return match.group(1) if match else None
 
 
+async def fetch_all_list_tasks(
+    list_id: str,
+    *,
+    include_closed: bool = True,
+    subtasks: bool = True,
+    status: str | None = None,
+) -> list[dict[str, object]]:
+    """Fetch every task in a list, or raise; never return a partial list.
+
+    Only `last_page` ends the read: a page can be short while more remain.
+    """
+    base_params: dict[str, str] = {}
+    if subtasks:
+        base_params["subtasks"] = "true"
+    if include_closed:
+        base_params["include_closed"] = "true"
+    if status:
+        base_params["statuses[]"] = status
+
+    tasks: list[dict[str, object]] = []
+    for page in range(_MAX_PAGES):
+        response = await clickup_client.get(
+            f"/list/{list_id}/task", params={**base_params, "page": str(page)}
+        )
+        data = parse_response(response)
+        tasks_raw = data.get("tasks")
+        if not isinstance(tasks_raw, list):
+            raise ToolError(
+                f"ClickUp returned no 'tasks' list for list {list_id} on page {page}"
+            )
+        tasks.extend(t for t in tasks_raw if isinstance(t, dict))
+
+        last_page = data.get("last_page")
+        if not isinstance(last_page, bool):
+            raise ToolError(
+                f"ClickUp sent no boolean 'last_page' for list {list_id} on page {page}, "
+                "so the list may be incomplete"
+            )
+        if last_page:
+            return tasks
+
+    raise ToolError(f"List {list_id} did not end within {_MAX_PAGES} pages")
+
+
 async def _fetch_tasks_by_tags(tags: list[str]) -> list[TaskSummary]:
     tasks: list[TaskSummary] = []
-    page = 0
-    while page < _MAX_TAG_SEARCH_PAGES:
+    for page in range(_MAX_PAGES):
         params: list[tuple[str, str]] = [
             ("page", str(page)),
             ("subtasks", "true"),
@@ -46,14 +90,26 @@ async def _fetch_tasks_by_tags(tags: list[str]) -> list[TaskSummary]:
             params=params,
         )
         data = parse_response(response)
-        tasks_raw = data.get("tasks", [])
+        tasks_raw = data.get("tasks")
         if not isinstance(tasks_raw, list):
-            break
+            raise ToolError(
+                f"ClickUp returned no 'tasks' list for tags {', '.join(tags)} "
+                f"on page {page}"
+            )
         tasks.extend(map_task_summary(t) for t in tasks_raw if isinstance(t, dict))
-        if data.get("last_page", False) or not tasks_raw:
-            break
-        page += 1
-    return tasks
+        last_page = data.get("last_page")
+        if last_page is not None and not isinstance(last_page, bool):
+            raise ToolError(
+                f"ClickUp sent a non-boolean 'last_page' for tags {', '.join(tags)} "
+                f"on page {page}"
+            )
+        # ClickUp's API spec does not list `last_page` here, so without it an empty page is the end.
+        if last_page or (last_page is None and not tasks_raw):
+            return tasks
+
+    raise ToolError(
+        f"The search for tags {', '.join(tags)} did not end within {_MAX_PAGES} pages"
+    )
 
 
 async def _fetch_sprint() -> SprintInfo:
@@ -213,27 +269,9 @@ def register_sprint_tools(server: MCPServer) -> None:
             status: Filter by status (e.g., "in progress", "done", "todo").
         """
         sprint = await get_current_sprint_cached()
-        list_tasks: list[TaskSummary] = []
-        page = 0
-        while True:
-            response = await clickup_client.get(
-                f"/list/{sprint.list_id}/task",
-                params={
-                    "subtasks": "true",
-                    "include_closed": "true",
-                    "page": str(page),
-                },
-            )
-            data = parse_response(response)
-            tasks_raw = data.get("tasks", [])
-            if not isinstance(tasks_raw, list):
-                break
-            list_tasks.extend(
-                map_task_summary(t) for t in tasks_raw if isinstance(t, dict)
-            )
-            if data.get("last_page", True):
-                break
-            page += 1
+        list_tasks: list[TaskSummary] = [
+            map_task_summary(t) for t in await fetch_all_list_tasks(sprint.list_id)
+        ]
 
         sprint_num = extract_sprint_number(sprint.name)
         if sprint_num:

@@ -141,7 +141,8 @@ class TestSprintTasks:
                     "assignees": [],
                     "points": 2.0,
                 },
-            ]
+            ],
+            "last_page": True,
         }
 
         async def mock_get(
@@ -192,7 +193,8 @@ class TestSprintTasks:
                     "assignees": [],
                     "points": 1.0,
                 },
-            ]
+            ],
+            "last_page": True,
         }
         tagged_tasks_response = {
             "tasks": [
@@ -275,7 +277,7 @@ class TestSprintTasks:
             params: dict[str, str] | list[tuple[str, str]] | None = None,
         ) -> httpx.Response:
             if path.startswith("/list/"):
-                return _mock_response({"tasks": [same_task]})
+                return _mock_response({"tasks": [same_task], "last_page": True})
             return _mock_response({"tasks": [same_task], "last_page": True})
 
         server = MCPServer("test")

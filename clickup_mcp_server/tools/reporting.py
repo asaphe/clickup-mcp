@@ -14,7 +14,10 @@ from clickup_mcp_server.models import (
     map_task_detail,
 )
 from clickup_mcp_server.team_labels import resolve_team_label, task_team_ids
-from clickup_mcp_server.tools.sprint import get_current_sprint_cached
+from clickup_mcp_server.tools.sprint import (
+    fetch_all_list_tasks,
+    get_current_sprint_cached,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -207,25 +210,7 @@ def register_reporting_tools(server: MCPServer) -> None:
 
         sprint = await get_current_sprint_cached()
 
-        all_tasks_raw: list[dict[str, object]] = []
-        page = 0
-        while True:
-            response = await clickup_client.get(
-                f"/list/{sprint.list_id}/task",
-                params={
-                    "subtasks": "true",
-                    "include_closed": "true",
-                    "page": str(page),
-                },
-            )
-            data = parse_response(response)
-            tasks_raw = data.get("tasks", [])
-            if not isinstance(tasks_raw, list):
-                break
-            all_tasks_raw.extend(t for t in tasks_raw if isinstance(t, dict))
-            if data.get("last_page", True):
-                break
-            page += 1
+        all_tasks_raw = await fetch_all_list_tasks(sprint.list_id)
 
         if team_id is not None:
             all_tasks_raw = [t for t in all_tasks_raw if team_id in task_team_ids(t)]
