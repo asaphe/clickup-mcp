@@ -143,6 +143,49 @@ class TestAddCommentMarkup:
         posted, _ = await self._call("[adr-draft] Initial design posted")
         assert posted == [{"comment_text": "[adr-draft] Initial design posted"}]
 
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "```\n@[x] **b** `c`\n```",
+            "[**x**](ftp://example.org)",
+            "[x](javascript:alert(1))",
+            "[x](https://example.org/a(b(c)))",
+            "[x](https://example.org/a(b)",
+            "`unclosed",
+            "**unclosed",
+            "[**x**](https://example.org",
+        ],
+    )
+    async def test_literal_markup_uses_plain_text(self, text: str) -> None:
+        posted, _ = await self._call(text)
+        assert posted == [{"comment_text": text}]
+
+    @pytest.mark.parametrize(
+        ("text", "attributes"),
+        [
+            ("`@[x]`", {"code": True}),
+            (
+                "[`@[x]`](https://example.org)",
+                {"link": "https://example.org", "code": True},
+            ),
+        ],
+    )
+    async def test_code_never_notifies(
+        self, text: str, attributes: dict[str, object]
+    ) -> None:
+        from clickup_mcp_server.tools import workspace
+
+        with patch.object(
+            workspace, "_fetch_workspace_members", side_effect=AssertionError
+        ):
+            posted, _ = await self._call(text)
+        assert posted == [{"comment": [{"text": "@[x]", "attributes": attributes}]}]
+
+    async def test_mention_in_link_posts_nothing(self) -> None:
+        posted, result = await self._call("[@[x]](https://example.org)", ["x"])
+        assert posted == []
+        _assert_tool_error(result, "inside link label")
+
     @pytest.mark.asyncio
     async def test_mention_and_bold_post_rich_blocks(self) -> None:
         posted, _ = await self._call(

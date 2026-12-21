@@ -76,14 +76,15 @@ def test_unclosed_fence_is_code_to_the_end() -> None:
 def test_pasted_code_is_left_literal() -> None:
     code = "    return f(*args, **kwargs)\n    g(**opts)\n"
     assert not has_markup(code)
-    assert not has_markup("use `a**b**c` here")
+    assert has_markup("use `a**b**c` here")
     assert not has_markup("```\nf(**a, **b)\n```")
 
 
 def test_markup_outside_code_still_renders() -> None:
     blocks = _build("`x**y**` and **z**", MEMBERS)
     assert blocks == [
-        {"text": "`x**y**` and "},
+        {"text": "x**y**", "attributes": {"code": True}},
+        {"text": " and "},
         {"text": "z", "attributes": {"bold": True}},
     ]
 
@@ -123,9 +124,12 @@ def test_one_unlisted_mention_fails_the_whole_comment() -> None:
         )
 
 
-def test_bold_stops_at_backticks() -> None:
-    assert not has_markup("**a `b** c`")
-    assert not has_markup("**run `@[x]`**")
+def test_code_hides_bold_delimiters() -> None:
+    assert _build("**a `b** c`", []) == [
+        {"text": "**a "},
+        {"text": "b** c", "attributes": {"code": True}},
+    ]
+    assert has_markup("**run `@[x]`**")
 
 
 def test_unclosed_mentions_scan_in_linear_time() -> None:
@@ -136,10 +140,13 @@ def test_unclosed_mentions_scan_in_linear_time() -> None:
     assert time.perf_counter() - start < 2
 
 
-def test_bold_with_code_stays_literal_and_does_not_pair_with_next_bold() -> None:
+def test_bold_with_code_does_not_pair_with_next_bold() -> None:
     blocks = _build("**Root cause: `cfg` drift** fixed. **Next:** deploy", MEMBERS)
     assert blocks == [
-        {"text": "**Root cause: `cfg` drift** fixed. "},
+        {"text": "Root cause: ", "attributes": {"bold": True}},
+        {"text": "cfg", "attributes": {"bold": True, "code": True}},
+        {"text": " drift", "attributes": {"bold": True}},
+        {"text": " fixed. "},
         {"text": "Next:", "attributes": {"bold": True}},
         {"text": " deploy"},
     ]
@@ -148,7 +155,10 @@ def test_bold_with_code_stays_literal_and_does_not_pair_with_next_bold() -> None
 def test_mention_between_bold_spans_with_code_renders() -> None:
     blocks = _build("**see `x` now** cc @[Casey Test] **done**", MEMBERS[2:3])
     assert blocks == [
-        {"text": "**see `x` now** cc "},
+        {"text": "see ", "attributes": {"bold": True}},
+        {"text": "x", "attributes": {"bold": True, "code": True}},
+        {"text": " now", "attributes": {"bold": True}},
+        {"text": " cc "},
         {"type": "tag", "user": {"id": 3}},
         {"text": " "},
         {"text": "done", "attributes": {"bold": True}},
@@ -162,7 +172,12 @@ def test_mention_inside_bold_with_code_is_rejected() -> None:
 
 
 def test_mention_in_code_inside_bold_with_code_stays_literal() -> None:
-    assert not has_markup("**run `@[x]` now `y`**")
+    text = "**run `@[x]` now `y`**"
+    assert not has_mentions(text)
+    assert build_comment_blocks(text, [], [])[1] == {
+        "text": "@[x]",
+        "attributes": {"bold": True, "code": True},
+    }
 
 
 def test_listed_mention_missing_from_text_is_rejected() -> None:
@@ -186,6 +201,55 @@ def test_bold_with_code_scans_in_linear_time() -> None:
     import time
 
     start = time.perf_counter()
-    assert not has_markup("**`" * 40000)
+    assert build_comment_blocks("**`" * 40000, [], [])
     assert not has_markup("**a`" + "x" * 200000)
     assert time.perf_counter() - start < 2
+
+
+@pytest.mark.parametrize(
+    ("markup", "attributes"),
+    [
+        ("`x`", {"code": True}),
+        ("[x](http://example.org/a_(b)/c)", {"link": "http://example.org/a_(b)/c"}),
+        (
+            "[**x**](mailto:x@example.org)",
+            {"link": "mailto:x@example.org", "bold": True},
+        ),
+        ("[`x`](https://example.org)", {"link": "https://example.org", "code": True}),
+        ("**[x](https://example.org)**", {"bold": True, "link": "https://example.org"}),
+        (
+            "**[**x**](https://example.org)**",
+            {"bold": True, "link": "https://example.org"},
+        ),
+    ],
+)
+def test_inline_markup_preserves_surrounding_text(
+    markup: str, attributes: dict[str, object]
+) -> None:
+    assert _build(f"π\t {markup}!\r\n", []) == [
+        {"text": "π\t "},
+        {"text": "x", "attributes": attributes},
+        {"text": "!\r\n"},
+    ]
+
+
+@pytest.mark.parametrize("suffix", ["(x)", "(https://example.org)"])
+def test_mention_takes_precedence_over_link(suffix: str) -> None:
+    member = UserInfo(id=1, username="x", email="")
+    assert build_comment_blocks(f"@[x]{suffix}", [member], ["x"]) == [
+        {"type": "tag", "user": {"id": 1}},
+        {"text": suffix},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "context"),
+    [
+        ("**run `make` @[x]**", "bold text"),
+        ("[see @[x]](https://example.org)", "link label"),
+    ],
+)
+def test_nested_mention_reports_the_span(text: str, context: str) -> None:
+    with pytest.raises(MentionResolutionError) as error:
+        build_comment_blocks(text, [], ["x"])
+    assert str(error.value) == f"Mention inside {context} is not supported: {text}"

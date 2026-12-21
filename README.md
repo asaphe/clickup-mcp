@@ -153,8 +153,15 @@ Names are matched ignoring case, as team names are, and two names that are equal
 ### Comments
 | Tool | Description |
 |------|-------------|
-| `add_task_comment` | Post a comment on a task. Single-line `**bold**` and `@[Full Name]` / `@[email]` render as rich text; backtick code, and bold that contains it, stay literal. Each mention must be listed in the `mentions` argument, sit outside bold and match exactly one current workspace member, and each `mentions` entry must appear as an `@[...]`, or nothing is posted |
+| `add_task_comment` | Post a task comment with single-line `**bold**`, `` `inline code` ``, `[label](url)` links (http, https or mailto), and `@[Full Name]` or `@[email]` mentions |
 | `get_task_comments` | Retrieve comments from a task |
+
+Bold can contain code and links. Link labels can be bold or code. Triple-backtick
+fences stay literal. Mentions inside code or fences never notify anyone.
+
+Each mention must appear outside bold and link labels, match exactly one current
+workspace member, and be listed in `mentions`. Every listed name must appear as
+an `@[...]` outside code. If any check fails, nothing is posted.
 
 ### Reporting
 | Tool | Description |
@@ -233,7 +240,7 @@ clickup_mcp_server/
   client.py       — Async HTTP client with retry and rate-limit handling
   config.py       — Settings (env var based, no hardcoded IDs)
   models.py       — Pydantic models for API responses
-  comment_markup.py — **bold** / @[mention] markup → rich comment blocks
+  comment_markup.py — Bold, inline code, links and mentions → rich comment blocks
   tools/
     sprint.py     — Sprint detection and caching
     tasks.py      — Task CRUD, search, bulk operations
