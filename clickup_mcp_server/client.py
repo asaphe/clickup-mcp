@@ -95,7 +95,12 @@ def parse_response(response: httpx.Response) -> dict[str, object]:
                 "Empty body with status %d; returning {}", response.status_code
             )
         return {}
-    return response.json()
+    try:
+        return response.json()
+    except ValueError as e:
+        raise ToolError(
+            f"ClickUp returned a reply that is not JSON (HTTP {response.status_code})"
+        ) from e
 
 
 class ClickUpClient:
